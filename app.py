@@ -1,4 +1,5 @@
 # app.py — Беловежские сыры · аналитика. Вход по паролю, навигация в сайдбаре.
+import os
 import re
 import numpy as np
 import pandas as pd
@@ -104,7 +105,7 @@ def to_py(obj):
 
 
 @st.cache_data
-def load(path):
+def load(path, mtime):
     raw = pd.read_excel(path, header=None)
     hdr = next((i for i in range(len(raw))
                 if sum(bool(DATE_RE.fullmatch(str(c).strip())) for c in raw.iloc[i]) >= 5), None)
@@ -153,7 +154,7 @@ def ser(tidy, dates, k):
 
 
 try:
-    tidy, dates = load("отчет в 1с.xlsx")
+    tidy, dates = load("отчет в 1с.xlsx", os.path.getmtime("отчет в 1с.xlsx"))
 except Exception as e:
     st.error(f"Не удалось прочитать «отчет в 1с.xlsx»: {e}. Положите файл рядом с app.py.")
     st.stop()
@@ -354,8 +355,10 @@ if nav == "Производство":
             fig.update_layout(**base(130, showlegend=False, xaxis=dict(visible=False), yaxis=dict(visible=False)))
             st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
             st.caption(f"{nm} · рекорд {v.max():.1f} тн ({v.idxmax():%d.%m})")
+    partial = [d.strftime('%d.%m') for d in sel if not full[d]]
     ins([f"Выход сыра на 1 тн молока: {100 * cheese.sum() / W['milk'].sum():.2f}% — стабильность рецептуры.",
-         "22.11 — неполный день: молоко 51 тн и сыр −1.3 тн (корректировка), исключён из дельт."])
+         ("Неполные дни (исключены из дельт): " + ", ".join(partial)) if partial
+         else "Все дни периода полные — дельты считаются к предыдущему полному дню."])
 
 # ================= ПРОДАЖИ =================
 elif nav == "Продажи":
@@ -402,7 +405,8 @@ elif nav == "Продажи":
 
     a, b = st.columns([1.5, 1])
     with a:
-        head("Остатки на конец дня, тн", "Сыр весовой ~400 тн, фета растёт до 102.1 тн")
+        head("Остатки на конец дня, тн",
+             f"Сыр весовой ≈ {W['s_cheese'].iloc[-1]:.0f} тн, фета ≈ {W['s_feta'].iloc[-1]:.1f} тн (конец периода)")
         fig = go.Figure()
         for nm, k, cl in [("Сыр весовой", "s_cheese", GOLD), ("Сыр фасованный", "s_pack", AMBER),
                           ("Фета", "s_feta", SAGE), ("Масло", "s_butter", SKY), ("ГХИ", "s_ghi", "#b98f2e")]:
@@ -446,7 +450,10 @@ else:
     card(c[4], "Не-Экстра", W["milk"].sum() - extra_t.sum(), "тн", "вес − Экстра")
     a, b = st.columns([1.5, 1])
     with a:
-        head("Сортность в тоннах, тн/день", "Проценты × зачетный вес; «высший» заполнен в отчёте только 01–07.11")
+        high_days = [d.strftime('%d.%m') for d in dates if S["high"][d] > 0]
+        head("Сортность в тоннах, тн/день",
+             "Проценты × зачетный вес; «высший» заполнен в отчёте: "
+             + (", ".join(high_days) if high_days else "нет данных"))
         fig = go.Figure()
         for nm, y, cl in [("Экстра", extra_t, GOLD), ("Высший", W["milk"] * W["high"] / 100, SAGE),
                           ("Первый", W["milk"] * W["first"] / 100, TERRA)]:
