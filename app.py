@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-from streamlit_echarts import st_echarts
+from streamlit_echarts import st_echarts, JsCode
 
 st.set_page_config(page_title="Беловежские сыры · аналитика", page_icon="🌿", layout="wide")
 
@@ -206,10 +206,13 @@ def card(col, title, val, unit, src, dkey=None, dec=0):
                     f'<div class="kv">{fmt(val, dec)}<span class="ku">{unit}</span></div>{dh}'
                     f'<div class="src">строка: {src}</div></div>', unsafe_allow_html=True)
         if dkey:
-            sp = go.Figure(go.Scatter(y=W[dkey], mode="lines", line=dict(color=GOLD, width=2),
-                                      fill="tozeroy", fillcolor="rgba(216,180,90,.12)"))
+            sp = go.Figure(go.Scatter(x=[f"{d.day}.{d.month}" for d in sel], y=W[dkey], mode="lines",
+                                      line=dict(color=GOLD, width=2),
+                                      fill="tozeroy", fillcolor="rgba(216,180,90,.12)",
+                                      hovertemplate="%{x} - %{y}<extra></extra>"))
             sp.update_layout(height=44, margin=dict(l=0, r=0, t=4, b=0), paper_bgcolor="rgba(0,0,0,0)",
-                             plot_bgcolor="rgba(0,0,0,0)", xaxis=dict(visible=False), yaxis=dict(visible=False))
+                             plot_bgcolor="rgba(0,0,0,0)", xaxis=dict(visible=False), yaxis=dict(visible=False),
+                             hovermode="x")
             st.plotly_chart(sp, use_container_width=True, config={"displayModeBar": False})
 
 
@@ -336,10 +339,19 @@ if nav == "Производство":
     head("Ритм выпуска по дням", "Структура товарной продукции, тн/день — именно выпуск, не остатки")
     pmap = {"Сыр": cheese, "Фета": W["p_feta"], "Масло": W["p_butter"], "ГХИ": W["p_ghi"]}
     prods_all = ["Сыр", "Фета", "Масло", "ГХИ"]
-    ech({"backgroundColor": "transparent", "tooltip": {"trigger": "axis"},
+    ech({"backgroundColor": "transparent",
+         "tooltip": {"trigger": "axis",
+                     "backgroundColor": PANEL, "borderColor": GOLD,
+                     "textStyle": {"color": CREAM, "fontSize": 12},
+                     "formatter": JsCode(
+                         "function(p){var d=String(p[0].value[0]).split('-');"
+                         "var lbl=parseInt(d[2],10)+'.'+parseInt(d[1],10);"
+                         "var r=[lbl];"
+                         "for(var i=0;i<p.length;i++){r.push(p[i].seriesName+': '+p[i].value[1]);}"
+                         "return r.join('<br/>');}").js_code},
          "legend": {"data": prods_all, "textStyle": {"color": MUTED}, "bottom": 0},
          "singleAxis": {"top": 20, "bottom": 40, "type": "time",
-                        "axisLabel": {"color": MUTED, "formatter": "{dd}.{MM}"},
+                        "axisLabel": {"color": MUTED, "formatter": "{d}.{M}"},
                         "axisLine": {"lineStyle": {"color": "#2c4437"}}},
          "color": PAL,
          "series": [{"type": "themeRiver", "label": {"show": False},
