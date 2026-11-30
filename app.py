@@ -338,12 +338,13 @@ if nav == "Производство":
     prods_all = ["Сыр", "Фета", "Масло", "ГХИ"]
     ech({"backgroundColor": "transparent", "tooltip": {"trigger": "axis"},
          "legend": {"data": prods_all, "textStyle": {"color": MUTED}, "bottom": 0},
-         "singleAxis": {"top": 20, "bottom": 40, "type": "category", "boundaryGap": False, "data": lbl,
-                        "axisLabel": {"color": MUTED}, "axisLine": {"lineStyle": {"color": "#2c4437"}}},
+         "singleAxis": {"top": 20, "bottom": 40, "type": "time",
+                        "axisLabel": {"color": MUTED, "formatter": "{dd}.{MM}"},
+                        "axisLine": {"lineStyle": {"color": "#2c4437"}}},
          "color": PAL,
          "series": [{"type": "themeRiver", "label": {"show": False},
-                     "data": [[d.strftime("%d.%m"), round(float(pmap[n].loc[d]), 2), n] for n in prods_all for d in
-                              sel],
+                     "data": [[d.strftime("%Y-%m-%d"), round(float(pmap[n].loc[d]), 2), n] for d in sel for n in
+                              prods_all],
                      "emphasis": {"itemStyle": {"shadowBlur": 20, "shadowColor": "rgba(0,0,0,.8)"}}}]}, "300px")
 
     for col, (nm, k) in zip(st.columns(4), [("Сыр весовой", "p_cheese"), ("Фета", "p_feta"),
