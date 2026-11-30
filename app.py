@@ -347,7 +347,7 @@ if nav == "Производство":
                          "function(p){var d=String(p[0].value[0]).split('-');"
                          "var lbl=parseInt(d[2],10)+'.'+parseInt(d[1],10);"
                          "var r=[lbl];"
-                         "for(var i=0;i<p.length;i++){r.push(p[i].seriesName+': '+p[i].value[1]);}"
+                         "for(var i=0;i<p.length;i++){r.push(p[i].value[2]+': '+p[i].value[1]);}"
                          "return r.join('<br/>');}").js_code},
          "legend": {"data": prods_all, "textStyle": {"color": MUTED}, "bottom": 0},
          "singleAxis": {"top": 20, "bottom": 40, "type": "time",
