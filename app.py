@@ -4,6 +4,7 @@ import re
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import streamlit as st
 from streamlit_echarts import st_echarts, JsCode
 
@@ -43,7 +44,7 @@ section[data-testid="stSidebar"] button[kind="primary"]{background:linear-gradie
 .ku{font-family:'Playfair Display',serif;font-style:italic;font-size:16px;color:#d8b45a;margin-left:4px}
 .pos{color:#7fa88f;font-weight:700;font-size:12px}.neg{color:#c4574e;font-weight:700;font-size:12px}
 .src{color:#6d8074;font-size:10px;margin-top:6px}
-.hd{min-height:70px}
+.hd{min-height:0}
 .sec{font-family:'Playfair Display',serif;font-weight:600;font-size:20px;color:#f2ede3;margin:0}
 .sub{color:#93a69b;font-size:12.5px;margin:2px 0 10px}
 .ins{border-left:2px solid #d8b45a;padding:6px 12px;margin:6px 0;color:#cfd8cf;font-size:13px;
@@ -137,6 +138,7 @@ M = {
     "p_cheese": ("производство", "сыр,тн"), "p_pack": ("производство", "сыр фасованный,тн"),
     "p_feta": ("производство", "фета,тн"), "p_butter": ("производство", "масло,тн"),
     "p_ghi": ("производство", "масло гхи,тн"), "p_whey": ("производство", "сыворотка подсырная,тн"),
+    "p_cwhey": ("производство", "сыворотка концентрированная,тн"),
     "p_buth": ("производство", "пахта,тн"), "p_skim": ("производство", "обрат,тн"),
     "s_cheese": ("остатки", "сыр весовой,тн"), "s_pack": ("остатки", "сыр фасованный,тн"),
     "s_feta": ("остатки", "фета,тн"), "s_butter": ("остатки", "масло,тн"), "s_ghi": ("остатки", "масло гхи,тн"),
@@ -153,13 +155,30 @@ def ser(tidy, dates, k):
                                                                                                      fill_value=0.0)
 
 
+@st.cache_data
+def load_plan(path, mtime):
+    df = pd.read_csv(path, encoding="utf-8-sig", dtype={"ключ": str})
+    return dict(zip(df["ключ"], df["план"].astype(float)))
+
+
 try:
     tidy, dates = load("отчет в 1с.xlsx", os.path.getmtime("отчет в 1с.xlsx"))
+    PLAN = load_plan("план.csv", os.path.getmtime("план.csv"))
 except Exception as e:
-    st.error(f"Не удалось прочитать «отчет в 1с.xlsx»: {e}. Положите файл рядом с app.py.")
+    st.error(f"Не удалось прочитать данные: {e}. Положите «отчет в 1с.xlsx» и «план.csv» рядом с app.py.")
     st.stop()
 S = {k: ser(tidy, dates, k) for k in M}
-full = S["milk"] > 0.5 * S["milk"][S["milk"] > 0].median()
+# «сыр, тн» в выгрузке уже включает фасованный: весовой = сыр − фасованный
+S["p_weighed"] = (S["p_cheese"] - S["p_pack"]).clip(lower=0)
+
+
+def typical(s):
+    pos = s[s > 0]
+    return float(pos.median()) if len(pos) else 0.0
+
+
+# день полный, если есть молоко и выпуск сыра (30.11 в выгрузке: сыр 0.9 т при фасованном 6.1 т)
+full = (S["milk"] > 0.5 * typical(S["milk"])) & (S["p_cheese"] > 0.25 * typical(S["p_cheese"]))
 
 with st.sidebar:
     st.markdown('<div class="brand" style="font-size:17px">Беловежские <em>сыры</em></div>'
@@ -173,7 +192,7 @@ with st.sidebar:
             st.rerun()
     st.markdown('<div class="rule"></div>', unsafe_allow_html=True)
     lo, hi = st.slider("Дни периода", 1, len(dates), (1, len(dates)))
-    use_partial = st.checkbox("Учитывать неполный последний день", True)
+    use_partial = st.checkbox("Учитывать неполный последний день", False)
     st.download_button("Экспорт данных CSV", tidy.to_csv(index=False).encode("utf-8-sig"), "belcheese_data.csv")
     if st.button("Выйти (сбросить пароль)", use_container_width=True):
         st.session_state.pop("bc_auth", None)
@@ -188,8 +207,69 @@ if len(sel) == 0:
 W = {k: v.reindex(sel, fill_value=0.0) for k, v in S.items()}
 lbl = [d.strftime("%d.%m") for d in sel]
 rate_days = max(1, int(full.reindex(sel, fill_value=False).sum()))
+last = sel[-1]
+days_left = max(last.days_in_month - last.day, 0)
 
 
+def plan_note(fact, plan, unit, dec):
+    rem = plan - fact
+    if rem <= 0:
+        return f"план выполнен · +{fmt(-rem, dec)} {unit}"
+    if days_left:
+        return f"осталось {fmt(rem, dec)} {unit} · нужно {fmt(rem / days_left, dec)} {unit}/день"
+    return f"осталось {fmt(rem, dec)} {unit}"
+
+
+def gauge_fig(v, plan, title):
+    fact = float(v.sum())
+    pct = 100 * fact / plan
+    fill = 180 * min(pct, 120) / 120
+    n = max(len(v), 1)
+    step = fill / n
+    cum = v.cumsum()
+    fig = go.Figure()
+    for a, b, col in [(0, 80, "rgba(210,98,90,.25)"), (80, 100, "rgba(233,162,59,.25)"),
+                      (100, 120, "rgba(134,181,150,.25)")]:
+        fig.add_trace(go.Barpolar(theta=[0.75 * (a + b)], width=[1.5 * (b - a)], r=[1], base=[0.7],
+                                  marker=dict(color=col, line=dict(width=0)), hoverinfo="skip"))
+    colors, tips = [], []
+    for i, (d, x) in enumerate(v.items()):
+        done = float(cum.iloc[i])
+        share = 100 * done / plan
+        colors.append(TERRA if share < 80 else AMBER if share < 100 else SAGE)
+        left = plan - done
+        tail = (f"до плана: {fmt(left, 1)} т ({100 * left / plan:.0f}%)" if left > 0
+                else f"план выполнен, +{fmt(-left, 1)} т")
+        tips.append(f"<b>{d:%d.%m}</b><br>за день: {x:.1f} т<br>"
+                    f"с начала месяца: {fmt(done, 1)} т · {share:.0f}%<br>{tail}")
+    fig.add_trace(go.Barpolar(theta=[step * (i + 0.5) for i in range(n)], width=[step] * n, r=[1] * n,
+                              base=[0.7] * n, marker=dict(color=colors, line=dict(color=PINE, width=1)),
+                              hovertext=tips, hoverinfo="text"))
+    fig.add_trace(go.Scatterpolar(theta=[fill, fill], r=[0, 0.95], mode="lines",
+                                  line=dict(color=CREAM, width=3), hoverinfo="skip"))
+    fig.add_trace(go.Scatterpolar(theta=[0], r=[0], mode="markers", marker=dict(size=12, color=GOLD),
+                                  hoverinfo="skip"))
+
+    fig.update_layout(
+        polar=dict(bgcolor="rgba(0,0,0,0)", sector=[0, 180], radialaxis=dict(visible=False, range=[0, 1]),
+                   angularaxis=dict(visible=False, rotation=180, direction="clockwise")),
+        showlegend=False, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        # t=40 опускает весь блок ниже (дает отступ сверху), b=20 оставляет место для текста
+        margin=dict(l=4, r=4, t=40, b=20),
+        height=230,
+        hoverlabel=dict(bgcolor=PANEL, bordercolor=GOLD, font=dict(color=CREAM, size=12)),
+        annotations=[
+            # 1. Желтый текст (название) опускаем ниже, ближе к дуге (y=0.85)
+            dict(x=0.5, y=0.85, xref="paper", yref="paper", yanchor="bottom", showarrow=False,
+                 text=f"<b>{title}</b>", font=dict(size=14, color=GOLD)),
+            # 2. Проценты (не трогаем)
+            dict(x=0.5, y=0.35, xref="paper", yref="paper", showarrow=False, text=f"<b>{pct:.0f}%</b>",
+                 font=dict(size=26, color=CREAM)),
+            # 3. План/Факт (поднимаем выше, чтобы был меньший отступ от точки, y=0.05)
+            dict(x=0.5, y=0.05, xref="paper", yref="paper", showarrow=False,
+                 text=f"{fmt(fact, 1)} / {fmt(plan, 0)} тн", font=dict(size=13, color=MUTED))
+        ])
+    return fig
 def delta(k):
     v = S[k][full.reindex(S[k].index, fill_value=False)]
     v = v[v.index.isin(sel)]
@@ -197,11 +277,17 @@ def delta(k):
     return float(100 * (v.iloc[-1] - v.iloc[-2]) / abs(v.iloc[-2]))
 
 
-def card(col, title, val, unit, src, dkey=None, dec=0):
+def card(col, title, val, unit, src, dkey=None, dec=0, plan=None):
     with col:
-        d = delta(dkey) if dkey else None
-        dh = (f'<div class="{"pos" if d >= 0 else "neg"}">{"+" if d >= 0 else ""}{d:.1f}% к пред. полному дню</div>'
-              if d is not None else '<div class="src">за период</div>')
+        d = delta(dkey) if dkey and not plan else None
+        if plan:
+            pct = 100 * val / plan
+            dh = (f'<div class="{"pos" if pct >= 100 else "neg"}">{pct:.0f}% плана · план {fmt(plan, dec)} {unit}</div>'
+                  f'<div class="src">{plan_note(val, plan, unit, dec)}</div>')
+        elif d is not None:
+            dh = f'<div class="{"pos" if d >= 0 else "neg"}">{"+" if d >= 0 else ""}{d:.1f}% к пред. полному дню</div>'
+        else:
+            dh = '<div class="src">за период</div>'
         st.markdown(f'<div class="card"><div class="kt">{title}</div>'
                     f'<div class="kv">{fmt(val, dec)}<span class="ku">{unit}</span></div>{dh}'
                     f'<div class="src">строка: {src}</div></div>', unsafe_allow_html=True)
@@ -262,14 +348,20 @@ def calendar_opt(vals, mx, label):
             "inRange": {"color": ["#132a21", SAGE, GOLD]},
             "textStyle": {"color": MUTED}
         },
-        "calendar": {
-            "top": 40, "left": 40, "right": 20, "bottom": 60,
+                "calendar": {
+            "top": 40,
+            "left": 60,  # <--- УВЕЛИЧИЛИ С 40 ДО 60
+            "right": 20, "bottom": 60,
             "cellSize": ["auto", 32],
             "range": sel[0].strftime("%Y-%m"),
             "firstDay": 1,
             "itemStyle": {"borderWidth": 2, "borderColor": PINE, "color": "#132a21"},
-            "dayLabel": {"color": MUTED, "nameMap": RU_DAYS, "fontSize": 11},
-            "monthLabel": {"color": GOLD, "nameMap": RU_MONTHS, "fontSize": 13, "margin": 6},
+            "dayLabel": {
+                "color": MUTED,
+                "nameMap": ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"],
+                "fontSize": 11
+            },
+            "monthLabel": {"color": GOLD, "nameMap": "ru", "fontSize": 13, "margin": 6},
             "yearLabel": {"show": False}
         },
         "series": [
@@ -304,17 +396,67 @@ st.markdown('<div class="rule"></div>', unsafe_allow_html=True)
 
 # ================= ПРОИЗВОДСТВО =================
 if nav == "Производство":
-    cheese = W["p_cheese"] + W["p_pack"]
+    cheese = W["p_cheese"]
+    milk_t = float(W["milk"].sum())
+    days_m = last.days_in_month
+    prods = [("Выпуск сыра", cheese, PLAN["cheese"], GOLD), ("Сыр фасованный", W["p_pack"], PLAN["pack"], AMBER),
+             ("Фета", W["p_feta"], PLAN["feta"], SAGE), ("Масло сливочное", W["p_butter"], PLAN["butter"], SKY),
+             ("Масло ГХИ", W["p_ghi"], PLAN["ghi"], "#b98f2e")]
     c = st.columns(5)
-    card(c[0], "Выпуск сыра", cheese.sum(), "тн", "сыр,тн + сыр фасованный (пр-во)", "p_cheese", 1)
-    card(c[1], "Фета", W["p_feta"].sum(), "тн", "фета, тн (пр-во)", "p_feta", 1)
-    card(c[2], "Масло + ГХИ", W["p_butter"].sum() + W["p_ghi"].sum(), "тн", "масло + масло гхи (пр-во)", "p_butter", 1)
-    card(c[3], "Произведено", W["p_rub"].sum() / 1e6, "млн ₽", "Произведено, руб", "p_rub", 2)
-    card(c[4], "Выход сыра", 100 * cheese.sum() / W["milk"].sum(), "%", "расчёт: сыр / молоко")
+    card(c[0], "Выпуск сыра, всего", cheese.sum(), "тн", "сыр, тн (включая фасованный)", dec=1, plan=PLAN["cheese"])
+    card(c[1], "Сыр фасованный", W["p_pack"].sum(), "тн", "в т.ч. в выпуске сыра", dec=1, plan=PLAN["pack"])
+    card(c[2], "Фета", W["p_feta"].sum(), "тн", "фета, тн (пр-во)", dec=1, plan=PLAN["feta"])
+    card(c[3], "Масло сливочное", W["p_butter"].sum(), "тн", "масло, тн (пр-во, без ГХИ)", dec=1,
+         plan=PLAN["butter"])
+    card(c[4], "Масло ГХИ", W["p_ghi"].sum(), "тн", "масло гхи, тн (пр-во)", dec=1, plan=PLAN["ghi"])
+
+    dnames = ["сыр весовой", "сыр фасованный", "фета", "масло сливочное", "ГХИ"]
+    dc = st.columns(5)
+    for col, (nm, v, plan, cl), title in zip(dc, prods, dnames):
+        with col:
+            norm_day = plan / days_m
+            fig = go.Figure()
+
+            # Столбцы
+            fig.add_trace(go.Bar(x=lbl, y=v, marker_color=cl, showlegend=False,
+                                 hovertemplate="%{x}: %{y:.1f} тн<extra></extra>"))
+
+            # Линия нормы (без легенды)
+            fig.add_trace(go.Scatter(x=lbl, y=[norm_day] * len(lbl), mode="lines",
+                                     line=dict(color=CREAM, width=2, dash="dot"),
+                                     showlegend=False,
+                                     hovertemplate="норма %{y:.1f} тн<extra></extra>"))
+
+            # Настройка: t=10 (чтобы поднять графики выше), убрали title
+            fig.update_layout(**base(
+                230,
+                hovermode="x unified",
+                margin=dict(l=8, r=8, t=10, b=8),
+                xaxis=dict(tickfont=dict(size=10), nticks=8)
+            ))
+
+            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+            # Аккуратный текст про рекорд
+            st.markdown(f'<div style="font-size:12px; color:#93a69b; margin-top:-5px; text-align:center;">'
+                        f'рекорд <span style="color:{cl}; font-weight:bold;">{v.max():.1f} тн</span> '
+                        f'<span style="color:#6d8074">({v.idxmax():%d.%m})</span></div>',
+                        unsafe_allow_html=True)
+
+    st.markdown("<div style='margin-top: 40px;'></div>", unsafe_allow_html=True)
+    head("План месяца: факт к плану",
+         "Наведите на дугу: каждый сегмент — один день от начала месяца до стрелки · подсказка — выполнено и осталось")
+    gc = st.columns(5)
+    for col, (nm, v, plan, cl) in zip(gc, prods):
+        with col:
+            st.plotly_chart(gauge_fig(v, plan, nm), use_container_width=True, config={"displayModeBar": False})
+
     a, b = st.columns([1.5, 1])
     with a:
         head("Баланс молока, тн", "Реальные строки отчёта; невязка — потери и остаток сырья (расчёт)")
-        flows = [("Сыр весовой", float(W["p_cheese"].sum()), GOLD),
+
+        # Оригинальные названия для тултипов и связей
+        flows = [("Сыр весовой", float(W["p_weighed"].sum()), GOLD),
                  ("Сыр фасованный", float(W["p_pack"].sum()), AMBER),
                  ("Фета", float(W["p_feta"].sum()), SAGE),
                  ("Масло", float(W["p_butter"].sum()), SKY),
@@ -324,16 +466,45 @@ if nav == "Производство":
                  ("Обрат", float(W["p_skim"].sum()), MUTED)]
         gap = float(W["milk"].sum()) - sum(v for _, v, _ in flows)
         flows.append(("Потери / невязка", gap, "#41564c"))
-        ech({"backgroundColor": "transparent", "tooltip": {"trigger": "item", "formatter": "{b}: {c} тн"},
-             "series": [{"type": "sankey", "emphasis": {"focus": "adjacency"},
-                         "data": [{"name": "Молоко", "itemStyle": {"color": GOLD}}] +
-                                 [{"name": n, "itemStyle": {"color": cl}} for n, _, cl in flows],
-                         "links": [{"source": "Молоко", "target": n, "value": round(float(v), 1)} for n, v, _ in flows if
-                                   v > 0],
-                         "lineStyle": {"color": "gradient", "curveness": .5, "opacity": .4},
-                         "label": {"color": CREAM, "fontSize": 12}, "itemStyle": {"borderWidth": 0}}]}, "340px")
+
+        sankey_data = [{"name": "Молоко", "itemStyle": {"color": GOLD}}]
+        for n, _, cl in flows:
+            node = {"name": n, "itemStyle": {"color": cl}}
+
+            # Хитрость: меняем текст только для отображения, не меняя имя (name)
+            if n == "Сыворотка подсырная":
+                node["label"] = {"formatter": "Сыворотка\nподсырная"}  # Используем \n
+            elif n == "Потери / невязка":
+                node["label"] = {"formatter": "Потери /\nневязка"}
+
+            sankey_data.append(node)
+
+        ech({
+            "backgroundColor": "transparent",
+            "tooltip": {"trigger": "item"},
+            "series": [{
+                "type": "sankey",
+                "emphasis": {"focus": "adjacency"},
+                "left": 10,
+                "right": 100,
+                "top": 10,
+                "bottom": 10,
+                "nodeGap": 10,
+                "nodeWidth": 15,
+                "data": sankey_data,
+                "links": [{"source": "Молоко", "target": n, "value": round(float(v), 1)} for n, v, _ in flows if v > 0],
+                "lineStyle": {"color": "gradient", "curveness": .5, "opacity": .4},
+                "label": {
+                    "color": CREAM,
+                    "fontSize": 11,
+                    "position": "right",
+                    "lineHeight": 14  # Межстрочный интервал
+                },
+                "itemStyle": {"borderWidth": 0}
+            }]
+        }, "340px")
     with b:
-        head("Календарь выпуска сыра", "Цвет и наведение = сыр весовой + фасованный, тн/день")
+        head("Календарь выпуска сыра", "Цвет и наведение = сыр, тн/день (включая фасованный)")
         ech(calendar_opt(cheese, cheese.max(), "тн"), "340px")
 
     head("Ритм выпуска по дням", "Структура товарной продукции, тн/день — именно выпуск, не остатки")
@@ -359,19 +530,62 @@ if nav == "Производство":
                               prods_all],
                      "emphasis": {"itemStyle": {"shadowBlur": 20, "shadowColor": "rgba(0,0,0,.8)"}}}]}, "300px")
 
-    for col, (nm, k) in zip(st.columns(4), [("Сыр весовой", "p_cheese"), ("Фета", "p_feta"),
-                                            ("Масло", "p_butter"), ("ГХИ", "p_ghi")]):
+    head("Жидкая продукция, тн по дням", "")  # Убрали описание
+
+    c1, c2, c3, c4 = st.columns(4)
+    liq_mini = [("Сыворотка подсырная", "p_whey", SKY, c1),
+                ("Сыворотка конц.", "p_cwhey", GOLD, c2),
+                ("Пахта", "p_buth", SAGE, c3),
+                ("Обрат", "p_skim", TERRA, c4)]
+
+    for nm, k, cl, col in liq_mini:
         with col:
-            v = W[k]
-            fig = go.Figure(go.Scatter(x=lbl, y=v, mode="lines", line=dict(color=GOLD, width=2),
-                                       fill="tozeroy", fillcolor="rgba(216,180,90,.10)"))
-            fig.update_layout(**base(130, showlegend=False, xaxis=dict(visible=False), yaxis=dict(visible=False)))
-            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
-            st.caption(f"{nm} · рекорд {v.max():.1f} тн ({v.idxmax():%d.%m})")
-    partial = [d.strftime('%d.%m') for d in sel if not full[d]]
-    ins([f"Выход сыра на 1 тн молока: {100 * cheese.sum() / W['milk'].sum():.2f}% — стабильность рецептуры.",
-         ("Неполные дни (исключены из дельт): " + ", ".join(partial)) if partial
-         else "Все дни периода полные — дельты считаются к предыдущему полному дню."])
+            # 1. Название ПЕРЕД графиком (в цвет линии)
+            st.markdown(
+                f'<div style="text-align: center; margin-bottom: 5px;">'
+                f'<span style="color: {cl}; font-size: 13px; font-weight: 600;">{nm}</span>'
+                f'</div>',
+                unsafe_allow_html=True
+            )
+
+            # 2. Сам график
+            fig_mini = go.Figure()
+            fig_mini.add_trace(go.Scatter(
+                x=lbl, y=W[k],
+                mode="lines",
+                fill="tozeroy",
+                line=dict(color=cl, width=2),
+                fillcolor=f"rgba({int(cl[1:3], 16)},{int(cl[3:5], 16)},{int(cl[5:7], 16)},.15)",
+                hovertemplate="%{x} - %{y:.1f}<extra></extra>"
+            ))
+
+            fig_mini.update_layout(**base(
+                120,  # Уменьшили высоту самого графика
+                margin=dict(l=0, r=0, t=5, b=0),
+                xaxis=dict(visible=False),
+                yaxis=dict(visible=False)
+            ))
+
+            st.plotly_chart(fig_mini, use_container_width=True, config={"displayModeBar": False})
+
+            # 3. Количество ПОСЛЕ графика (в цвет линии)
+            st.markdown(
+                f'<div style="text-align: center; margin-top: -10px; margin-bottom: 10px;">'
+                f'<span style="color: {cl}; font-size: 15px; font-weight: 800;">{fmt(W[k].sum())} тн</span>'
+                f'</div>',
+                unsafe_allow_html=True
+            )
+
+    partial = [d.strftime('%d.%m') for d in dates[lo - 1:hi] if not full[d]]
+    wn, wv, wp, _ = max(prods, key=lambda g: (g[2] - g[1].sum()) / g[2])
+    ins([f"Больше всего отстаёт: {wn.lower()} — не хватает {fmt(wp - wv.sum(), 1)} тн "
+         f"({100 * (wp - wv.sum()) / wp:.1f}% плана)."])
+    ins([f"Выпуск сыра {100 * cheese.sum() / PLAN['cheese']:.0f}% месячного плана за {len(sel)} дн. "
+         f"({100 * len(sel) / days_m:.0f}% месяца).",
+         f"Сыр фасованный {100 * W['p_pack'].sum() / PLAN['pack']:.0f}% плана, фета {100 * W['p_feta'].sum() / PLAN['feta']:.0f}% плана.",
+         (f"Неполный день {', '.join(partial)}: выпуск сыра не выгружен полностью — "
+          + ("учтён в расчёте." if use_partial else "исключён из расчёта."))
+         if partial else "Все дни периода полные."])
 
 # ================= ПРОДАЖИ =================
 elif nav == "Продажи":
