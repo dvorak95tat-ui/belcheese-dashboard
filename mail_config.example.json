@@ -1,0 +1,12 @@
+{
+  "folder": "INBOX",
+  "sender_contains": [],
+  "subject_contains": [],
+  "attachment_glob": ["*.xlsx"],
+  "lookback_days": 7,
+  "min_days": 5,
+  "git_remote": "origin",
+  "git_branch": "main",
+  "push": true,
+  "allow_rollback": false
+}

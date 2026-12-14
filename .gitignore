@@ -1,0 +1,19 @@
+# виртуальное окружение и кэш
+.venv/
+__pycache__/
+*.py[cod]
+.idea/
+
+# секреты и локальная настройка почты
+.env
+mail_config.json
+.streamlit/secrets.toml
+
+# служебные файлы синхронизации
+logs/
+backups/
+data/mail_state.json
+*.tmp
+
+# временные файлы Excel
+~$*.xlsx

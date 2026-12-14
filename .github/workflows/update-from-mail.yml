@@ -1,0 +1,52 @@
+name: Обновление дашборда из почты 1С
+
+# Работает в облаке GitHub: ПК может быть выключен.
+# 08:20 UTC = 11:20 по Минску (UTC+3, без перехода на летнее время).
+on:
+  schedule:
+    - cron: "20 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mail-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Получить репозиторий
+        uses: actions/checkout@v4
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Зависимости
+        run: pip install pandas==2.2.2 openpyxl==3.1.5
+
+      - name: Автор коммита
+        run: |
+          git config user.name "belcheese-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Забрать выгрузку и обновить дашборд
+        env:
+          IMAP_HOST: ${{ secrets.IMAP_HOST || 'imap.yandex.ru' }}
+          IMAP_PORT: "993"
+          IMAP_USER: ${{ secrets.IMAP_USER }}
+          IMAP_PASSWORD: ${{ secrets.IMAP_PASSWORD }}
+          MAIL_SENDER_CONTAINS: ${{ secrets.MAIL_SENDER_CONTAINS }}
+          MAIL_SUBJECT_CONTAINS: ${{ secrets.MAIL_SUBJECT_CONTAINS }}
+        run: python scripts/sync_from_mail.py
+
+      - name: Показать лог при ошибке
+        if: failure()
+        run: |
+          echo "--- logs/sync_from_mail.log ---"
+          tail -n 80 logs/sync_from_mail.log || true

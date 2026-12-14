@@ -72,6 +72,25 @@ plotly==5.22.0
 openpyxl==3.1.5
 ```
 
+## Автообновление из почты
+
+Каждый день в 11:20 (Europe/Minsk) **GitHub Actions** запускает
+`scripts/sync_from_mail.py`: скрипт забирает из Яндекс.Почты письмо 1С
+с вложением `.xlsx`, проверяет выгрузку, обновляет `отчет в 1с.xlsx`,
+коммитит и пушит в GitHub. Streamlit Cloud пересобирает дашборд сам.
+ПК и OpenCode для этого не нужны. В 12:30 то же самое делает локальная
+автоматизация — как страховка.
+
+Разовая настройка: секреты `IMAP_USER`, `IMAP_PASSWORD` и фильтры письма
+в GitHub → Settings → Secrets and variables → Actions. Локально — `.env`
+и `mail_config.json`. Подробно — в [РЕГЛАМЕНТ.md](РЕГЛАМЕНТ.md).
+
+Проверка без изменений:
+
+```bash
+python scripts/sync_from_mail.py --check
+```
+
 ## Публикация
 
 - **Hugging Face Spaces (без GitHub):** создать Space с SDK = Streamlit,
