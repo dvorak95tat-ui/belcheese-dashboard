@@ -345,6 +345,24 @@ def gauge_fig(v, plan, title):
     cum = v.cumsum()
     fig = go.Figure()
 
+    left = plan - fact
+    if left > 0:
+        summary = (f"<b>{title}</b><br>план месяца: {fmt(plan, 0)} тн<br>"
+                   f"факт: {fmt(fact, 1)} тн · {pct:.0f}%<br>"
+                   f"осталось: {fmt(left, 1)} тн")
+    else:
+        summary = (f"<b>{title}</b><br>план месяца: {fmt(plan, 0)} тн<br>"
+                   f"факт: {fmt(fact, 1)} тн · {pct:.0f}%<br>"
+                   f"план выполнен: +{fmt(-left, 1)} тн")
+
+    # Невидимая подложка внутри шкалы (r < 0.7): при касании центра спидометра
+    # показываем общую сводку. Кольцо и дневные сектора остаются сверху, поэтому
+    # их собственные подсказки продолжают работать.
+    fig.add_trace(go.Barpolar(
+        theta=[90], width=[180], r=[0.7], base=[0],
+        marker=dict(color="rgba(0,0,0,0.001)", line=dict(width=0)),
+        hovertext=[summary], hoverinfo="text", showlegend=False))
+
     for a, b, col in [(0, 80, "rgba(210,98,90,.25)"),
                       (80, 100, "rgba(233,162,59,.25)"),
                       (100, 120, "rgba(134,181,150,.25)")]:
@@ -371,6 +389,14 @@ def gauge_fig(v, plan, title):
         width=[step] * n, r=[1] * n, base=[0.7] * n,
         marker=dict(color=colors, line=dict(color=PINE, width=1)),
         hovertext=tips, hoverinfo="text"))
+
+    # Незаполненная часть кольца: подсказка с общей сводкой по плану.
+    rem = max(0.0, 180.0 - fill)
+    if rem > 0.5:
+        fig.add_trace(go.Barpolar(
+            theta=[fill + rem / 2], width=[rem], r=[1], base=[0.7],
+            marker=dict(color="rgba(0,0,0,0.001)", line=dict(width=0)),
+            hovertext=[summary], hoverinfo="text", showlegend=False))
 
     fill_clamped = max(0.0, min(fill, 180.0))
     fig.add_trace(go.Scatterpolar(
@@ -403,11 +429,17 @@ def gauge_fig(v, plan, title):
                  text=f"<b>{title}</b>", font=dict(size=14, color=GOLD)),
             dict(x=0.5, y=0.42, xref="paper", yref="paper",
                  showarrow=False, yanchor="middle",
-                 text=f"<b>{pct:.0f}%</b>", font=dict(size=25, color=CREAM)),
+                 text=f"<b>{pct:.0f}%</b>", font=dict(size=25, color=CREAM),
+                 hovertext=summary, hoverlabel=dict(bgcolor=PANEL, bordercolor=GOLD,
+                                                    font=dict(color=CREAM, size=12)),
+                 captureevents=True),
             dict(x=0.5, y= -0.06, xref="paper", yref="paper",
                  yanchor="top", showarrow=False,
                  text=f"{fmt(fact, 1)} / {fmt(plan, 0)} тн",
-                 font=dict(size=13, color=MUTED)),
+                 font=dict(size=13, color=MUTED),
+                 hovertext=summary, hoverlabel=dict(bgcolor=PANEL, bordercolor=GOLD,
+                                                    font=dict(color=CREAM, size=12)),
+                 captureevents=True),
         ])
     return fig
 
