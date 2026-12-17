@@ -28,7 +28,7 @@ jobs:
           python-version: "3.12"
 
       - name: Зависимости
-        run: pip install pandas==2.2.2 openpyxl==3.1.5
+        run: pip install pandas==2.2.2 openpyxl==3.1.5 xlrd==2.0.2
 
       - name: Автор коммита
         run: |
@@ -41,8 +41,10 @@ jobs:
           IMAP_PORT: "993"
           IMAP_USER: ${{ secrets.IMAP_USER }}
           IMAP_PASSWORD: ${{ secrets.IMAP_PASSWORD }}
-          MAIL_SENDER_CONTAINS: ${{ secrets.MAIL_SENDER_CONTAINS }}
+          MAIL_SENDER_CONTAINS: ${{ secrets.MAIL_SENDER_CONTAINS || 'lsn@belcheese.by' }}
           MAIL_SUBJECT_CONTAINS: ${{ secrets.MAIL_SUBJECT_CONTAINS }}
+          MAIL_ATTACHMENT_GLOB: "*.xls;*.xlsx"
+          MAIL_MIN_DAYS: "1"
         run: python scripts/sync_from_mail.py
 
       - name: Показать лог при ошибке

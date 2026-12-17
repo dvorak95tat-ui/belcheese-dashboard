@@ -4,17 +4,17 @@
 
 Что делает:
   1. Подключается к почте по IMAP (Яндекс).
-  2. Ищет письма от нужного отправителя с нужной темой и вложением .xlsx.
+  2. Ищет письма от нужного отправителя с нужной темой и вложением .xls/.xlsx.
   3. Проверяет, что файл — настоящая выгрузка 1С (даты, разделы, ключевые строки).
   4. Не даёт откатить данные назад (сравнивает последнюю дату с текущим файлом).
-  5. Кладёт файл на место «отчет в 1с.xlsx», делает резервную копию.
+  5. Кладёт файл на место «Ежедневные данные.xls», делает резервную копию.
   6. Коммитит только этот файл и пушит в GitHub — Streamlit Cloud пересобирается сам.
 
 Запуск:
   python scripts/sync_from_mail.py            # боевой прогон
   python scripts/sync_from_mail.py --check    # проверить почту и показать письма
   python scripts/sync_from_mail.py --dry-run  # всё проверить, но не менять файлы
-  python scripts/sync_from_mail.py --file "путь.xlsx"   # проверить конкретный файл
+  python scripts/sync_from_mail.py --file "путь.xls"   # проверить конкретный файл
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ from pathlib import Path
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
-TARGET = ROOT / "отчет в 1с.xlsx"
+TARGET = ROOT / "Ежедневные данные.xls"
 CONFIG_PATH = ROOT / "mail_config.json"
 ENV_PATH = ROOT / ".env"
 STATE_PATH = ROOT / "data" / "mail_state.json"
@@ -53,9 +53,9 @@ DEFAULTS = {
     "folder": "INBOX",
     "sender_contains": [],
     "subject_contains": [],
-    "attachment_glob": ["*.xlsx"],
+    "attachment_glob": ["*.xls", "*.xlsx"],
     "lookback_days": 7,
-    "min_days": 5,
+    "min_days": 1,
     "git_remote": "origin",
     "git_branch": "main",
     "push": True,
@@ -66,7 +66,7 @@ DEFAULTS = {
 REQUIRED = {
     "производство": ["произведено,руб", "сыр,тн"],
     "остатки": ["сыр весовой,тн", "сыр фасованный,тн"],
-    "продажи": ["продажи,руб", "сыр,тн"],
+    "продажи": ["выручка,руб", "сыр,тн"],
     "финансы": ["прибыль от продаж,руб", "рентабельность продаж,%"],
 }
 
@@ -273,11 +273,13 @@ def attachment_parts(msg, patterns: list[str]):
 
 def inspect_report(path: Path) -> dict:
     """Проверяет, что файл похож на выгрузку 1С, и возвращает её параметры."""
-    raw = pd.read_excel(path, header=None)
-    hdr = next((i for i in range(len(raw))
-                if sum(bool(DATE_RE.fullmatch(str(c).strip())) for c in raw.iloc[i]) >= 5), None)
-    if hdr is None:
-        raise ValueError("не найдена строка с датами (нужно минимум 5 дат)")
+    engine = "xlrd" if path.suffix.lower() == ".xls" else "openpyxl"
+    raw = pd.read_excel(path, header=None, engine=engine)
+    counts = [sum(bool(DATE_RE.fullmatch(str(c).strip())) for c in raw.iloc[i])
+              for i in range(len(raw))]
+    hdr = max(range(len(raw)), key=counts.__getitem__) if raw.shape[0] else None
+    if hdr is None or counts[hdr] < 1:
+        raise ValueError("не найдена строка с датами")
 
     cols = [j for j, c in enumerate(raw.iloc[hdr]) if DATE_RE.fullmatch(str(c).strip())]
     dates = pd.to_datetime([str(raw.iloc[hdr, j]).strip() for j in cols], format="%d.%m.%Y")
@@ -293,7 +295,7 @@ def inspect_report(path: Path) -> dict:
             section = "производство"
         elif name.startswith("остатки на конец дня"):
             section = "остатки"
-        elif name.startswith("продажи,"):
+        elif name.startswith("продажи,") or name.startswith("выручка"):
             section = "продажи"
         elif name.startswith("рентабельность"):
             section = "финансы"
@@ -307,8 +309,6 @@ def inspect_report(path: Path) -> dict:
                for met in mets if (sec, met) not in seen]
     if missing:
         raise ValueError("нет обязательных строк: " + "; ".join(missing))
-    if len(dates) < 5:
-        raise ValueError(f"слишком мало дней в выгрузке: {len(dates)}")
     if totals["молоко"] <= 0 and totals["сыр"] <= 0:
         raise ValueError("в выгрузке нулевые молоко и выпуск сыра — похоже на пустой шаблон")
 
@@ -383,11 +383,11 @@ def publish(path: Path, report: dict, cfg: dict, dry_run: bool) -> bool:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         old_last = current_last_date()
         suffix = f"_{old_last:%Y-%m-%d}" if old_last else ""
-        backup = BACKUP_DIR / f"отчет в 1с{suffix}_{stamp}.xlsx"
+        backup = BACKUP_DIR / f"{TARGET.stem}{suffix}_{stamp}{TARGET.suffix}"
         shutil.copy2(TARGET, backup)
         log(f"Резервная копия: {backup.relative_to(ROOT)}")
 
-    tmp = TARGET.with_suffix(".xlsx.tmp")
+    tmp = TARGET.with_name(TARGET.name + ".tmp")
     shutil.copyfile(path, tmp)
     os.replace(tmp, TARGET)
     log(f"Файл обновлён: данные по {report['last']:%d.%m.%Y}, дней {report['days']}")
@@ -424,7 +424,7 @@ def run_check(cfg: dict) -> None:
             if status == "OK" and data and isinstance(data[0], tuple):
                 msg = message_from_bytes(data[0][1])
                 names = [name for name, _ in attachment_parts(msg, cfg["attachment_glob"])]
-                print(f"  Вложения: {', '.join(names) if names else 'нет .xlsx'}")
+                print(f"  Вложения: {', '.join(names) if names else 'нет .xls/.xlsx'}")
     finally:
         try:
             conn.logout()
@@ -481,7 +481,7 @@ def run_sync(cfg: dict, dry_run: bool) -> int:
                 if best:
                     chosen = {**item, "path": best[0], "report": best[1], "file": best[2]}
                     # TemporaryDirectory удалится, поэтому копируем наружу
-                    outside = Path(tempfile.gettempdir()) / f"belcheese_{chosen['uid']}.xlsx"
+                    outside = Path(tempfile.gettempdir()) / f"belcheese_{chosen['uid']}{best[0].suffix}"
                     shutil.copyfile(best[0], outside)
                     chosen["path"] = outside
                     break
@@ -522,7 +522,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Обновление дашборда из почты (Яндекс IMAP)")
     parser.add_argument("--check", action="store_true", help="показать подходящие письма и выйти")
     parser.add_argument("--dry-run", action="store_true", help="ничего не менять")
-    parser.add_argument("--file", help="проверить локальный .xlsx")
+    parser.add_argument("--file", help="проверить локальный .xls/.xlsx")
     args = parser.parse_args()
 
     load_env()
