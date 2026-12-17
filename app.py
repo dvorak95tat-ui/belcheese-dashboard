@@ -7,6 +7,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
+import streamlit.components.v1 as components
 from streamlit_echarts import st_echarts, JsCode
 
 st.set_page_config(page_title="Беловежские сыры · Аналитика", page_icon="🌿", layout="wide")
@@ -1281,3 +1282,139 @@ else:
         f"Доля Экстра взвешенно по весу: {100 * float(extra_t.sum()) / milk_sum:.2f}% "
         f"(сумма процентов ≠ тонны).",
     ])
+
+
+# Подсказки спидометров на сенсорных экранах: Plotly с dragmode=False не
+# показывает hover при касании, поэтому рисуем свою подсказку по касанию.
+# Скрипт выполняется в служебном iframe и слушает документ приложения.
+GAUGE_TAP_HTML = """<script>
+(function () {
+  var W = window.parent, D = W.document;
+  if (W.__bcGaugeTapCleanup) { try { W.__bcGaugeTapCleanup(); } catch (e) {} }
+  var oldTip = D.getElementById('bc-gauge-tip');
+  if (oldTip && oldTip.parentNode) oldTip.parentNode.removeChild(oldTip);
+  var tip = null, hideTimer = null, start = null;
+
+  function ensureTip() {
+    if (!tip || !tip.parentNode) {
+      tip = D.createElement('div');
+      tip.id = 'bc-gauge-tip';
+      tip.style.cssText = 'position:fixed;z-index:100000;display:none;pointer-events:none;' +
+        'background:#132a21;border:1px solid #d8b45a;border-radius:4px;padding:8px 11px;' +
+        'color:#f2ede3;font:12px/1.45 Manrope,Arial,sans-serif;' +
+        'box-shadow:0 6px 24px rgba(0,0,0,.45);max-width:280px;';
+      D.body.appendChild(tip);
+    }
+    return tip;
+  }
+  function hideTip() {
+    if (tip) tip.style.display = 'none';
+    if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+  }
+  function showTip(html, x, y) {
+    var t = ensureTip(), vw = W.innerWidth, vh = W.innerHeight;
+    t.innerHTML = html;
+    t.style.display = 'block';
+    t.style.left = '0px'; t.style.top = '0px';
+    var r = t.getBoundingClientRect();
+    var left = x - r.width / 2;
+    if (left + r.width > vw - 8) left = vw - r.width - 8;
+    if (left < 8) left = 8;
+    var top = y - r.height - 16;
+    if (top < 8) top = y + 20;
+    if (top + r.height > vh - 8) top = vh - r.height - 8;
+    t.style.left = Math.round(left) + 'px';
+    t.style.top = Math.round(top) + 'px';
+    if (hideTimer) clearTimeout(hideTimer);
+    hideTimer = setTimeout(hideTip, 6000);
+  }
+  function isGauge(gd) {
+    if (!gd || !gd.data || !gd._fullLayout || !gd._fullLayout.polar ||
+        !gd._fullLayout.polar._subplot) return false;
+    for (var i = 0; i < gd.data.length; i++) {
+      var t = gd.data[i];
+      if (t && t.type === 'barpolar' && Array.isArray(t.hovertext) && t.hovertext.length) return true;
+    }
+    return false;
+  }
+  function gaugeFor(target) {
+    var el = target;
+    while (el && el !== D) {
+      if (el.classList && el.classList.contains('js-plotly-plot')) {
+        return isGauge(el) ? el : null;
+      }
+      el = el.parentNode;
+    }
+    return null;
+  }
+  function hasClass(target, cls) {
+    var el = target;
+    while (el && el !== D) {
+      if (el.classList && el.classList.contains(cls)) return true;
+      el = el.parentNode;
+    }
+    return false;
+  }
+  function tipFor(gd, x, y) {
+    var s = gd._fullLayout.polar._subplot;
+    var b = gd.getBoundingClientRect();
+    var dx = x - (b.left + s.cx), dy = y - (b.top + s.cy);
+    var rr = Math.sqrt(dx * dx + dy * dy) / s.radius;
+    var theta = Math.atan2(-dy, -dx) * 180 / Math.PI;
+    if (theta < 0) theta += 360;
+    if (rr > 1.06 || theta > 182) return null;
+    var summary = null, day = null;
+    for (var i = 0; i < gd.data.length; i++) {
+      var t = gd.data[i];
+      if (!t || t.type !== 'barpolar' || t.hoverinfo !== 'text' || !Array.isArray(t.hovertext)) continue;
+      if (t.hovertext.length === 1) {
+        if (!summary) summary = t.hovertext[0];
+      } else if (rr >= 0.68 && rr <= 1.04) {
+        var th = t.theta || [], wd = t.width || [];
+        for (var k = 0; k < t.hovertext.length; k++) {
+          if (theta >= th[k] - wd[k] / 2 && theta <= th[k] + wd[k] / 2) { day = t.hovertext[k]; break; }
+        }
+      }
+    }
+    return day || summary || null;
+  }
+  function onTouchStart(e) {
+    hideTip();
+    var t = e.changedTouches && e.changedTouches[0];
+    if (t) start = {x: t.clientX, y: t.clientY};
+  }
+  function onTouchMove(e) {
+    if (!start) return;
+    var t = e.changedTouches && e.changedTouches[0];
+    if (t && ((t.clientX - start.x) * (t.clientX - start.x) +
+              (t.clientY - start.y) * (t.clientY - start.y)) > 144) { start = null; hideTip(); }
+  }
+  function onTouchEnd(e) {
+    var t = e.changedTouches && e.changedTouches[0];
+    if (!t || !start) { start = null; return; }
+    var moved = (t.clientX - start.x) * (t.clientX - start.x) +
+                (t.clientY - start.y) * (t.clientY - start.y);
+    start = null;
+    if (moved > 144) return;
+    var gd = gaugeFor(e.target);
+    if (!gd) { hideTip(); return; }
+    if (hasClass(e.target, 'annotation-text')) { hideTip(); return; }
+    var html = tipFor(gd, t.clientX, t.clientY);
+    if (html) showTip(html, t.clientX, t.clientY); else hideTip();
+  }
+  D.addEventListener('touchstart', onTouchStart, {passive: true, capture: true});
+  D.addEventListener('touchmove', onTouchMove, {passive: true, capture: true});
+  D.addEventListener('touchend', onTouchEnd, {passive: true, capture: true});
+  W.addEventListener('scroll', hideTip, {passive: true, capture: true});
+  W.__bcGaugeTapCleanup = function () {
+    D.removeEventListener('touchstart', onTouchStart, true);
+    D.removeEventListener('touchmove', onTouchMove, true);
+    D.removeEventListener('touchend', onTouchEnd, true);
+    W.removeEventListener('scroll', hideTip, true);
+    if (tip && tip.parentNode) tip.parentNode.removeChild(tip);
+    tip = null;
+    if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+  };
+})();
+</script>"""
+components.html(GAUGE_TAP_HTML, height=0, scrolling=False)
