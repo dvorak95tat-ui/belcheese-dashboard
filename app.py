@@ -13,6 +13,8 @@ st.set_page_config(page_title="Беловежские сыры · Аналити
 
 PINE, PANEL, CREAM, MUTED = "#0d1f18", "#132a21", "#f2ede3", "#93a69b"
 GOLD, AMBER, SAGE, TERRA, SKY = "#d8b45a", "#e0a43c", "#7fa88f", "#c4574e", "#8fb6c9"
+PLOTLY_CONFIG = {"displayModeBar": False, "displaylogo": False, "scrollZoom": False,
+                 "doubleClick": False, "editable": False, "staticPlot": False}
 GRID, PAL = "rgba(242,237,227,.06)", ["#d8b45a", "#7fa88f", "#e0a43c", "#8fb6c9", "#c4574e", "#93a69b"]
 
 st.markdown("""<style>
@@ -47,6 +49,8 @@ section[data-testid="stSidebar"] button[kind="primary"]{background:linear-gradie
 .sub{color:#93a69b;font-size:12.5px;margin:2px 0 10px}
 .ins{border-left:2px solid #d8b45a;padding:6px 12px;margin:6px 0;color:#cfd8cf;font-size:13px;
   background:rgba(216,180,90,.05);border-radius:0 10px 10px 0}
+.js-plotly-plot,.js-plotly-plot .plotly,.js-plotly-plot .plotly .main-svg,
+.js-plotly-plot .plotly .draglayer{touch-action:pan-y !important}
 </style>""", unsafe_allow_html=True)
 
 
@@ -384,6 +388,7 @@ def gauge_fig(v, plan, title):
             radialaxis=dict(visible=False, range=[0, 1]),
             angularaxis=dict(visible=False, rotation=180, direction="clockwise")),
         showlegend=False,
+        dragmode=False,
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
         margin=dict(l=4, r=4, t=36, b=28),
@@ -446,10 +451,11 @@ def card(col, title, val, unit, src, dkey=None, dec=0, plan=None,
             sp.update_layout(height=44, margin=dict(l=0, r=0, t=4, b=0),
                              paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
                              xaxis=dict(type='category', visible=False,
-                                        categoryorder='array', categoryarray=lbl),
-                             yaxis=dict(visible=False), hovermode="x",
-                             showlegend=False)
-            st.plotly_chart(sp, use_container_width=True, config={"displayModeBar": False})
+                                        categoryorder='array', categoryarray=lbl,
+                                        fixedrange=True),
+                             yaxis=dict(visible=False, fixedrange=True), hovermode="x",
+                             showlegend=False, dragmode=False)
+            st.plotly_chart(sp, use_container_width=True, config=PLOTLY_CONFIG)
 
 
 def head(t, s):
@@ -467,8 +473,9 @@ def base(h=300, **over):
              font=dict(family="Manrope", color=CREAM, size=12),
              hoverlabel=dict(bgcolor=PANEL, bordercolor=GOLD, font=dict(color=CREAM)),
              xaxis=dict(gridcolor=GRID, zeroline=False, type='category',
-                        categoryorder='array', categoryarray=lbl),
-             yaxis=dict(gridcolor=GRID, zeroline=False),
+                        categoryorder='array', categoryarray=lbl, fixedrange=True),
+             yaxis=dict(gridcolor=GRID, zeroline=False, fixedrange=True),
+             dragmode=False,
              legend=dict(orientation="h", y=-0.18, font=dict(size=11)))
     for k, v in over.items():
         d[k] = {**d[k], **v} if isinstance(v, dict) and isinstance(d.get(k), dict) else v
@@ -587,7 +594,7 @@ if nav == "Производство":
                 margin=dict(l=8, r=8, t=10, b=22),
                 xaxis=dict(tickfont=dict(size=10), nticks=10)))
             st.plotly_chart(fig, use_container_width=True,
-                            config={"displayModeBar": False})
+                            config=PLOTLY_CONFIG)
             st.markdown(
                 f'<div style="font-size:12px; color:#93a69b; margin-top:0px; '
                 f'text-align:center;">рекорд '
@@ -601,7 +608,7 @@ if nav == "Производство":
     for col, (nm, v, plan, cl) in zip(gc, prods):
         with col:
             st.plotly_chart(gauge_fig(v, plan, nm), use_container_width=True,
-                            config={"displayModeBar": False})
+                            config=PLOTLY_CONFIG)
 
     st.markdown("<div style='margin-top: 20px;'></div>", unsafe_allow_html=True)
     a, b = st.columns([1.5, 1])
@@ -681,7 +688,7 @@ if nav == "Производство":
                        xaxis=dict(visible=False), yaxis=dict(visible=False),
                        hovermode="x", showlegend=False))
             st.plotly_chart(fig_mini, use_container_width=True,
-                            config={"displayModeBar": False})
+                            config=PLOTLY_CONFIG)
             st.markdown(
                 f'<div style="text-align:center;margin-top:-10px;margin-bottom:10px;">'
                 f'<span style="color:{cl};font-size:15px;font-weight:800;">'
@@ -743,11 +750,12 @@ elif nav == "Продажи":
                 sp.update_layout(height=44, margin=dict(l=0, r=0, t=4, b=0),
                                  paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
                                  xaxis=dict(type='category', visible=False,
-                                            categoryorder='array', categoryarray=lbl),
-                                 yaxis=dict(visible=False), hovermode="x",
-                                 showlegend=False)
+                                            categoryorder='array', categoryarray=lbl,
+                                            fixedrange=True),
+                                 yaxis=dict(visible=False, fixedrange=True), hovermode="x",
+                                 showlegend=False, dragmode=False)
                 st.plotly_chart(sp, use_container_width=True,
-                                config={"displayModeBar": False})
+                                config=PLOTLY_CONFIG)
 
     v_cheese = W["v_cheese"]
     v_weighed = W["v_weighed"]
@@ -807,7 +815,7 @@ elif nav == "Продажи":
                 margin=dict(l=8, r=8, t=10, b=22),
                 xaxis=dict(tickfont=dict(size=10), nticks=10)))
             st.plotly_chart(fig, use_container_width=True,
-                            config={"displayModeBar": False})
+                            config=PLOTLY_CONFIG)
             st.markdown(
                 f'<div style="font-size:12px;color:#93a69b;margin-top:0px;'
                 f'text-align:center;">рекорд '
@@ -822,7 +830,7 @@ elif nav == "Продажи":
     for col, (nm, v, plan, cl) in zip(gc, prods_sale):
         with col:
             st.plotly_chart(gauge_fig(v, plan, nm), use_container_width=True,
-                            config={"displayModeBar": False})
+                            config=PLOTLY_CONFIG)
 
     # ── ОСТАТКИ ──────────────────────────────────────────────────────────
     st.markdown("<div style='margin-top: 28px;'></div>", unsafe_allow_html=True)
@@ -900,7 +908,7 @@ elif nav == "Продажи":
                 unsafe_allow_html=True)
             st.markdown("<div style='margin-top: 10px;'></div>", unsafe_allow_html=True)
             st.plotly_chart(fig_k, use_container_width=True,
-                            config={"displayModeBar": False})
+                            config=PLOTLY_CONFIG)
 
             sales = sale_for[k]
             pos_days = sales[sales > 0]
@@ -996,7 +1004,7 @@ elif nav == "Продажи":
             xaxis=dict(type='category', categoryorder='array',
                        categoryarray=lbl)))
         st.plotly_chart(fig_rev, use_container_width=True,
-                        config={"displayModeBar": False})
+                        config=PLOTLY_CONFIG)
 
     with g2:
         head("Прибыль по дням, тыс ₽", "")
@@ -1026,7 +1034,7 @@ elif nav == "Продажи":
             xaxis=dict(type='category', categoryorder='array',
                        categoryarray=lbl)))
         st.plotly_chart(fig1, use_container_width=True,
-                        config={"displayModeBar": False})
+                        config=PLOTLY_CONFIG)
 
     with g3:
         head("Рентабельность, %", "")
@@ -1047,7 +1055,7 @@ elif nav == "Продажи":
             xaxis=dict(type='category', categoryorder='array',
                        categoryarray=lbl)))
         st.plotly_chart(fig2, use_container_width=True,
-                        config={"displayModeBar": False})
+                        config=PLOTLY_CONFIG)
 
     # 6) Выводы по продажам + макс/мин остатка
     def lag(p):
@@ -1161,11 +1169,11 @@ else:
                         xanchor="center", x=0.5,
                         font=dict(size=11, color=CREAM))))
         st.plotly_chart(fig_m, use_container_width=True,
-                        config={"displayModeBar": False})
+                        config=PLOTLY_CONFIG)
     with b:
         st.plotly_chart(gauge_fig(W["milk"], milk_plan, "Приёмка молока"),
                         use_container_width=True,
-                        config={"displayModeBar": False})
+                        config=PLOTLY_CONFIG)
 
     # 3) Цена приёмки — «одуванчик»: min зелёный, max красный
     st.markdown("<div style='margin-top: 20px;'></div>", unsafe_allow_html=True)
@@ -1231,7 +1239,7 @@ else:
                    range=[p_lo - spread * 0.55, p_hi + spread * 0.55]),
         showlegend=False))
     st.plotly_chart(fig_p, use_container_width=True,
-                    config={"displayModeBar": False})
+                    config=PLOTLY_CONFIG)
 
     # 4) Выводы
     ins([
